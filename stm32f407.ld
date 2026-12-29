@@ -18,6 +18,17 @@ SECTIONS
         . = ALIGN(4);
     } > flash
 
+    /*
+      unwind tables from libgcc (e.g. 64-bit divide); placement from the
+      default linker script
+    */
+    .ARM.exidx :
+    {
+        PROVIDE_HIDDEN (__exidx_start = .);
+        *(.ARM.exidx* .gnu.linkonce.armexidx.*)
+        PROVIDE_HIDDEN (__exidx_end = .);
+    } > flash
+
     DATA          : { _sdata = . ; *(.data*); _edata = .; } > ram AT> flash
     _data_flash = LOADADDR(DATA);
 

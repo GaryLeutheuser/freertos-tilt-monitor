@@ -79,3 +79,18 @@ void board_delay_ms(uint32_t ms) {
 uint32_t board_millis(void) {
   return (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
 }
+
+void board_runtime_timer_init(void) {
+  RCC->APB1ENR |= RCC_APB1ENR_TIM2EN;
+  __DSB(); // Errata 2.2.13
+
+  // 16 MHz / 160 = 100 kHz. ARR is already 0xFFFFFFFF out of reset.
+  TIM2->PSC = 159U;
+  // PSC is buffered, so force an update to load it now.
+  TIM2->EGR = TIM_EGR_UG;
+  TIM2->SR = 0U;
+  TIM2->CNT = 0U;
+  TIM2->CR1 = TIM_CR1_CEN;
+}
+
+uint32_t board_runtime_timer_count(void) { return TIM2->CNT; }
