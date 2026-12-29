@@ -47,14 +47,112 @@
 
 /* User includes. */
 #include "board.h"
+#include "drivers/lis3dsh.h"
+#include "hal/spi.h"
 #include "hal/uart.h"
+#include "stm32f4xx.h"
+
+TaskHandle_t xBlinkyTaskHandle;
+TaskHandle_t xUartTaskHandle;
+TaskHandle_t xSamplingTaskHandle;
+TaskHandle_t xConsumerTaskHandle;
+
+// Sample plus the tick it was taken on.
+typedef struct {
+  TickType_t tick;
+  lis3dsh_sample_t accel;
+} timed_sample_t;
+
+#define SAMPLE_QUEUE_LENGTH 256
+#define SAMPLE_QUEUE_ITEM_SIZE sizeof(timed_sample_t)
+QueueHandle_t xSampleQueue;
+uint8_t ucSampleQueueStorage[SAMPLE_QUEUE_LENGTH * SAMPLE_QUEUE_ITEM_SIZE];
+StaticQueue_t xStaticQueue_Sample;
+
+// An accelerometer sample is ready - notify the sampling task.
+void EXTI0_IRQHandler(void) {
+  // Clear interrupt.
+  EXTI->PR = EXTI_PR_PR0;
+
+  BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+  vTaskNotifyGiveFromISR(xSamplingTaskHandle, &xHigherPriorityTaskWoken);
+  portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
+}
 
 /*-----------------------------------------------------------*/
 
 static void blinkyTask(void *parameters) __attribute__((noreturn));
 static void uartTask(void *parameters) __attribute__((noreturn));
+static void samplingTask(void *parameters) __attribute__((noreturn));
+static void consumerTask(void *parameters) __attribute__((noreturn));
 
 /*-----------------------------------------------------------*/
+uint32_t dropped_sample_count = 0;
+uint32_t sample_notify_timeout_count = 0;
+uint32_t sample_read_failure_count = 0;
+static void samplingTask(void *parameters) {
+  /* Unused parameters. */
+  (void)parameters;
+
+  // Initialize the accelerometer.
+  lis3dsh_status_t err = lis3dsh_init();
+  if (err != LIS3DSH_OK) {
+    uart_puts("Error initializing the accelerometer.\r\n");
+
+    // Maybe retry or reset or something later.
+    while (1) {
+    }
+  }
+
+  for (;;) {
+    // We expect a sample every 10 ms (100 Hz), so we'll wait up to 15 ms for
+    // the next one.
+    uint32_t val = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(15));
+    if (val == 0) {
+      // We timed out. Don't attempt to read.
+      ++sample_notify_timeout_count;
+      continue;
+    }
+
+    // Read the accel.
+    timed_sample_t sample;
+    sample.tick = xTaskGetTickCount();
+    err = lis3dsh_read_xyz(&sample.accel);
+    if (err != LIS3DSH_OK) {
+      ++sample_read_failure_count;
+      continue;
+    }
+
+    BaseType_t status = xQueueSend(xSampleQueue, &sample, 0);
+    if (status != pdPASS) {
+      ++dropped_sample_count;
+    }
+  }
+}
+
+static void consumerTask(void *parameters) {
+  (void)parameters;
+
+  for (;;) {
+    timed_sample_t sample;
+    BaseType_t status = xQueueReceive(xSampleQueue, &sample, pdMS_TO_TICKS(20));
+    if (status == errQUEUE_EMPTY) {
+      uart_puts("WARN: No data in sample queue for 20 ms!\r\n");
+      continue;
+    }
+
+    // ms since scheduler start (int32_t wraps after ~24 days, fine for now)
+    uart_puts("T: ");
+    uart_put_dec((int32_t)(sample.tick * portTICK_PERIOD_MS));
+    uart_puts(" ms | X: ");
+    uart_put_dec((int32_t)sample.accel.x * LIS3DSH_UG_PER_COUNT / 1000);
+    uart_puts(" mg | Y: ");
+    uart_put_dec((int32_t)sample.accel.y * LIS3DSH_UG_PER_COUNT / 1000);
+    uart_puts(" | Z: ");
+    uart_put_dec((int32_t)sample.accel.z * LIS3DSH_UG_PER_COUNT / 1000);
+    uart_puts("\r\n");
+  }
+}
 
 static void blinkyTask(void *parameters) {
   /* Unused parameters. */
@@ -89,23 +187,51 @@ static void uartTask(void *parameters) {
 
 /*-----------------------------------------------------------*/
 
+#define MAX_SYSCALL_PRIORITY_UNSHIFTED 5
+
 int main(void) {
   board_init();
   uart_init();
+  spi1_init();
 
   uart_puts("== Board initialized ==\r\n");
 
+  xSampleQueue = xQueueCreateStatic(SAMPLE_QUEUE_LENGTH, SAMPLE_QUEUE_ITEM_SIZE,
+                                    ucSampleQueueStorage, &xStaticQueue_Sample);
+
   static StaticTask_t blinkTaskTCB;
   static StackType_t blinkyTaskStack[configMINIMAL_STACK_SIZE];
-
-  (void)xTaskCreateStatic(&blinkyTask, "blinky", configMINIMAL_STACK_SIZE, NULL,
-                          4, &(blinkyTaskStack[0]), &(blinkTaskTCB));
+  xBlinkyTaskHandle =
+      xTaskCreateStatic(&blinkyTask, "blinky", configMINIMAL_STACK_SIZE, NULL,
+                        1, &(blinkyTaskStack[0]), &(blinkTaskTCB));
 
   static StaticTask_t uartTaskTCB;
   static StackType_t uartTaskStack[configMINIMAL_STACK_SIZE];
+  xUartTaskHandle =
+      xTaskCreateStatic(&uartTask, "uart", configMINIMAL_STACK_SIZE, NULL, 2,
+                        &(uartTaskStack[0]), &(uartTaskTCB));
 
-  (void)xTaskCreateStatic(&uartTask, "uart", configMINIMAL_STACK_SIZE, NULL, 3,
-                          &(uartTaskStack[0]), &(uartTaskTCB));
+  static StaticTask_t samplingTaskTCB;
+  static StackType_t samplingTaskStack[configMINIMAL_STACK_SIZE];
+  xSamplingTaskHandle =
+      xTaskCreateStatic(&samplingTask, "sampling", configMINIMAL_STACK_SIZE,
+                        NULL, 4, &(samplingTaskStack[0]), &(samplingTaskTCB));
+
+  static StaticTask_t consumerTaskTCB;
+  static StackType_t consumerTaskStack[configMINIMAL_STACK_SIZE];
+  xConsumerTaskHandle =
+      xTaskCreateStatic(&consumerTask, "consumer", configMINIMAL_STACK_SIZE,
+                        NULL, 3, &(consumerTaskStack[0]), &(consumerTaskTCB));
+
+  // FreeRTOS requires that all priority bits be pre-emption priority bits.
+  NVIC_SetPriorityGrouping(0);
+
+  // Set up EXTI0. Must be lower or equal priority to MAX_SYSCALL, which is 5,
+  // since it calls xTaskNotifyGive (a syscall) from the handler.
+  // This must come after task creation; the ISR notifies a task and needs its
+  // handle.
+  NVIC_SetPriority(EXTI0_IRQn, MAX_SYSCALL_PRIORITY_UNSHIFTED);
+  NVIC_EnableIRQ(EXTI0_IRQn);
 
   /* Start the scheduler. */
   vTaskStartScheduler();

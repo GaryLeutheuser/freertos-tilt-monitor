@@ -156,6 +156,12 @@ void gpio_config_af(GPIO_TypeDef *port, uint32_t pin, uint16_t af_select,
   port->MODER |= (2u << pin_pos) & pin_msk;
 }
 
+void gpio_config_speed(GPIO_TypeDef *port, uint32_t pin, gpio_speed_t speed) {
+  uint32_t pin_pos = pin << UINT32_C(1);
+  uint32_t pin_msk = UINT32_C(3) << pin_pos;
+  port->OSPEEDR = (port->OSPEEDR & ~pin_msk) | (((uint32_t)speed << pin_pos) & pin_msk);
+}
+
 void gpio_write_pin(GPIO_TypeDef *port, uint32_t pin, bool state) {
   if (state) {
     // Set bits are in the low word

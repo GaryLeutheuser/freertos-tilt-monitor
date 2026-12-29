@@ -1,5 +1,6 @@
 #include "hal/uart.h"
 #include "stm32f4xx.h"
+#include <stdbool.h>
 #include <stddef.h>
 
 void uart_init(void) {
@@ -51,4 +52,25 @@ void uart_put_hex32(uint32_t value) {
   buf[10] = '\0';
 
   uart_puts(buf);
+}
+
+void uart_put_dec(int32_t value) {
+  char buf[12]; // "-2147483648" + '\0'
+  size_t pos = sizeof buf;
+  buf[--pos] = '\0';
+
+  // Negate as unsigned so INT32_MIN doesn't overflow.
+  const bool negative = value < 0;
+  uint32_t magnitude = negative ? (0U - (uint32_t)value) : (uint32_t)value;
+
+  // Fill from the end. do/while so 0 prints "0".
+  do {
+    buf[--pos] = (char)('0' + (magnitude % 10U));
+    magnitude /= 10U;
+  } while (magnitude != 0U);
+
+  if (negative) {
+    buf[--pos] = '-';
+  }
+  uart_puts(&buf[pos]);
 }

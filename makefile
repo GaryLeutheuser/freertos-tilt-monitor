@@ -9,8 +9,7 @@ TARGET = $(BUILD_DIR)/FreertosAccel.elf
 CC = arm-none-eabi-gcc
 SIZE = arm-none-eabi-size
 
-# FreeRTOS kernel (git submodule, pinned to a release tag). The app's
-# FreeRTOSConfig.h lives in Inc/.
+# FreeRTOS kernel submodule. FreeRTOSConfig.h is in Inc/.
 FREERTOS_DIR = third_party/freertos
 FREERTOS_PORT_DIR = $(FREERTOS_DIR)/portable/GCC/ARM_CM4F
 
@@ -27,31 +26,25 @@ else
   $(error BUILD must be debug or prod)
 endif
 
-# App sources: strict warnings. Kernel and CMSIS headers come in via -isystem
-# so their contents don't trip -Wundef/-Wconversion/-Werror here.
+# App sources: strict warnings. Third-party headers via -isystem so they
+# don't trip them.
 APP_WARNINGS = -Wall -Wextra -Wpedantic -Werror -Wconversion -Wshadow \
                -Wimplicit-fallthrough -Wundef -Wdouble-promotion -Wno-unused-parameter
 CMSIS_INCLUDES = -isystem third_party/cmsis/core -isystem third_party/cmsis/device
 FREERTOS_INCLUDES = -isystem $(FREERTOS_DIR)/include -isystem $(FREERTOS_PORT_DIR)
 APP_INCLUDES = -IInc $(CMSIS_INCLUDES) $(FREERTOS_INCLUDES)
 
-# Kernel sources: upstream code, so no strict warning set. They need Inc/ for
-# FreeRTOSConfig.h, and CMSIS in case the config pulls in device headers.
+# Kernel sources: upstream code, so no strict warning set.
 KERNEL_INCLUDES = -I$(FREERTOS_DIR)/include -I$(FREERTOS_PORT_DIR) -IInc $(CMSIS_INCLUDES)
 
 LINK_FLAGS = -nostdlib -T stm32f407.ld \
              -Wl,--gc-sections,--orphan-handling=warn,-Map=$(BUILD_DIR)/FreertosAccel.map,--print-memory-usage
-# -nostdlib drops the default libraries, so name the ones we want after the
-# objects: newlib-nano for the few libc routines the kernel calls (memset,
-# memcpy), and libgcc for compiler helpers. No syscalls or startup files are
-# pulled in; startup.c does that job.
+# -nostdlib, so add back newlib-nano (memset/memcpy for the kernel) and libgcc.
 LINK_LIBS = -lc_nano -lgcc
 
 # Sources
 APP_SRCS := $(wildcard Src/*.c) $(wildcard Src/*/*.c)
-# Kernel core (tasks, queues, lists, timers, event groups, stream buffers,
-# co-routines; unused ones are dropped by --gc-sections), the GCC Cortex-M4F
-# port, and the heap_4 allocator.
+# Kernel core, ARM_CM4F port, heap_4.
 KERNEL_SRCS := $(wildcard $(FREERTOS_DIR)/*.c) \
                $(FREERTOS_PORT_DIR)/port.c \
                $(FREERTOS_DIR)/portable/MemMang/heap_4.c

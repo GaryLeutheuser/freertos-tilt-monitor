@@ -465,7 +465,7 @@
 
 /* Set the following configUSE_* constants to 1 to include the named feature in
  * the build, or 0 to exclude the named feature from the build. */
-#define configUSE_TASK_NOTIFICATIONS 0
+#define configUSE_TASK_NOTIFICATIONS 1
 #define configUSE_MUTEXES 0
 #define configUSE_RECURSIVE_MUTEXES 0
 #define configUSE_COUNTING_SEMAPHORES 0

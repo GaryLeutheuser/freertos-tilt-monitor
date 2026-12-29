@@ -12,9 +12,7 @@
 // want_set = false means "all bits clear".
 //
 // This must NEVER be called before the scheduler starts or inside a critical
-// section: it relies on the FreeRTOS tick advancing board_millis(), and with
-// SysTick masked (or not yet started) the time never moves and you sit
-// forever.
+// section. It needs the tick running, otherwise you sit here forever.
 bool wait_flag(const volatile uint32_t *reg, uint32_t mask, bool want_set,
                uint32_t timeout_ms);
 
