@@ -23,8 +23,11 @@ SECTIONS
 
     BSS           : { _sbss = .; *(.bss*); _ebss = .; } > ram
 
-    _stack_pointer = ORIGIN(ram) + LENGTH(ram);
+    _main_stack_size = 2K;
+    ASSERT(_ebss + _main_stack_size <= _stack_pointer, "RAM overflow: no room for main stack")
 
+    _stack_pointer = ORIGIN(ram) + LENGTH(ram);
+    
     /*
       these would otherwise be orphaned; copied verbatim placements from default linker script
     */

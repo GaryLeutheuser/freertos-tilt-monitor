@@ -36,6 +36,7 @@
 
 /* FreeRTOS includes. */
 #include <FreeRTOS.h>
+#include <projdefs.h>
 #include <queue.h>
 #include <semphr.h>
 #include <task.h>
@@ -44,32 +45,67 @@
 /* Standard includes. */
 #include <stdio.h>
 
+/* User includes. */
+#include "board.h"
+#include "hal/uart.h"
+
 /*-----------------------------------------------------------*/
 
-static void exampleTask(void *parameters) __attribute__((noreturn));
+static void blinkyTask(void *parameters) __attribute__((noreturn));
+static void uartTask(void *parameters) __attribute__((noreturn));
 
 /*-----------------------------------------------------------*/
 
-static void exampleTask(void *parameters) {
+static void blinkyTask(void *parameters) {
   /* Unused parameters. */
   (void)parameters;
 
+  TickType_t xLastWakeTime = xTaskGetTickCount();
+
+  bool state = false;
   for (;;) {
-    /* Example Task Code */
-    vTaskDelay(100); /* delay 100 ticks */
+    board_led_set(state);
+    state = !state;
+    // Doesn't matter if we were delayed for this demo app, don't use result.
+    (void)xTaskDelayUntil(&xLastWakeTime,
+                          pdMS_TO_TICKS(100)); /* delay 100 ticks */
   }
 }
+
+static void uartTask(void *parameters) {
+  (void)parameters;
+
+  TickType_t xLastWakeTime = xTaskGetTickCount();
+
+  uint32_t sequence = 0UL;
+  for (;;) {
+    uart_puts("Hello, world! | ");
+    uart_put_hex32(sequence++);
+    uart_puts("\r\n");
+    // Doesn't matter if we were delayed for this demo app, don't use result.
+    xTaskDelayUntil(&xLastWakeTime, pdMS_TO_TICKS(1000));
+  }
+}
+
 /*-----------------------------------------------------------*/
 
 int main(void) {
-  static StaticTask_t exampleTaskTCB;
-  static StackType_t exampleTaskStack[configMINIMAL_STACK_SIZE];
+  board_init();
+  uart_init();
 
-  //   (void)printf("Example FreeRTOS Project\n");
+  uart_puts("== Board initialized ==\r\n");
 
-  (void)xTaskCreateStatic(&exampleTask, "example", configMINIMAL_STACK_SIZE,
-                          NULL, configMAX_PRIORITIES - 1U,
-                          &(exampleTaskStack[0]), &(exampleTaskTCB));
+  static StaticTask_t blinkTaskTCB;
+  static StackType_t blinkyTaskStack[configMINIMAL_STACK_SIZE];
+
+  (void)xTaskCreateStatic(&blinkyTask, "blinky", configMINIMAL_STACK_SIZE, NULL,
+                          4, &(blinkyTaskStack[0]), &(blinkTaskTCB));
+
+  static StaticTask_t uartTaskTCB;
+  static StackType_t uartTaskStack[configMINIMAL_STACK_SIZE];
+
+  (void)xTaskCreateStatic(&uartTask, "uart", configMINIMAL_STACK_SIZE, NULL, 3,
+                          &(uartTaskStack[0]), &(uartTaskTCB));
 
   /* Start the scheduler. */
   vTaskStartScheduler();
@@ -89,6 +125,9 @@ void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName) {
    * or pxCurrentTCB if pcTaskName has itself been corrupted. */
   (void)xTask;
   (void)pcTaskName;
+  while (1) {
+    // Get stuck here so we can inspect it ourselves for now.
+  }
 }
 
 #endif /* #if ( configCHECK_FOR_STACK_OVERFLOW > 0 ) */
