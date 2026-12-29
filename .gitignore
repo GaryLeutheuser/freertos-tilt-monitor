@@ -1,0 +1,3 @@
+build
+tools/check_report.txt
+*.dump
