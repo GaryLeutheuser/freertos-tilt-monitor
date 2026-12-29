@@ -60,6 +60,8 @@ TaskHandle_t xConsumerTaskHandle;
 TaskHandle_t xStatsTaskHandle;
 #endif
 
+#define MAX_SYSCALL_PRIORITY_UNSHIFTED 5
+
 // Sample plus the tick it was taken on.
 typedef struct {
   TickType_t tick;
@@ -109,6 +111,14 @@ static void samplingTask(void *parameters) {
     while (1) {
     }
   }
+
+  // Now that the accelerometer is ready to send this interrupt,
+  // we are ready to receive it. It must be lower or equal priority
+  // to MAX_SYSCALL, which is 5, since it calls xTaskNotifyGive
+  // (a syscall) from the handler.
+  NVIC_SetPriority(EXTI0_IRQn, MAX_SYSCALL_PRIORITY_UNSHIFTED);
+  NVIC_ClearPendingIRQ(EXTI0_IRQn);
+  NVIC_EnableIRQ(EXTI0_IRQn);
 
   for (;;) {
     // We expect a sample every 10 ms (100 Hz), so we'll wait up to 15 ms for
@@ -239,8 +249,6 @@ static void uartTask(void *parameters) {
 
 /*-----------------------------------------------------------*/
 
-#define MAX_SYSCALL_PRIORITY_UNSHIFTED 5
-
 int main(void) {
   board_init();
   uart_init();
@@ -285,13 +293,6 @@ int main(void) {
 
   // FreeRTOS requires that all priority bits be pre-emption priority bits.
   NVIC_SetPriorityGrouping(0);
-
-  // Set up EXTI0. Must be lower or equal priority to MAX_SYSCALL, which is 5,
-  // since it calls xTaskNotifyGive (a syscall) from the handler.
-  // This must come after task creation; the ISR notifies a task and needs its
-  // handle.
-  NVIC_SetPriority(EXTI0_IRQn, MAX_SYSCALL_PRIORITY_UNSHIFTED);
-  NVIC_EnableIRQ(EXTI0_IRQn);
 
   /* Start the scheduler. */
   vTaskStartScheduler();
