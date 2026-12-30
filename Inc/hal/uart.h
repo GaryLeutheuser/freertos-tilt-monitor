@@ -12,4 +12,7 @@ void uart_put_hex32(uint32_t value);
 // Signed decimal, no padding.
 void uart_put_dec(int32_t value);
 
+// Fixed point, see fmt_fixed(). Prints "?" if it can't format it.
+void uart_put_fixed(float value, uint32_t decimals);
+
 #endif

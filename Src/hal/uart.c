@@ -1,5 +1,6 @@
 #include "hal/uart.h"
 #include "stm32f4xx.h"
+#include "util/fmt.h"
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -73,4 +74,13 @@ void uart_put_dec(int32_t value) {
     buf[--pos] = '-';
   }
   uart_puts(&buf[pos]);
+}
+
+void uart_put_fixed(float value, uint32_t decimals) {
+  char buf[16];
+  if (fmt_fixed(buf, sizeof buf, value, decimals) == 0U) {
+    uart_puts("?");
+    return;
+  }
+  uart_puts(buf);
 }

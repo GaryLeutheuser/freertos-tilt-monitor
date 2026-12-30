@@ -39,8 +39,9 @@ KERNEL_INCLUDES = -I$(FREERTOS_DIR)/include -I$(FREERTOS_PORT_DIR) -IInc $(CMSIS
 
 LINK_FLAGS = -nostdlib -T stm32f407.ld \
              -Wl,--gc-sections,--orphan-handling=warn,-Map=$(BUILD_DIR)/FreertosAccel.map,--print-memory-usage
-# -nostdlib, so add back newlib-nano (memset/memcpy for the kernel) and libgcc.
-LINK_LIBS = -lc_nano -lgcc
+# -nostdlib, so add back newlib-nano (memset/memcpy for the kernel), libm
+# (atan2f) and libgcc. libm before libc since it uses errno.
+LINK_LIBS = -lm -lc_nano -lgcc
 
 # Sources
 APP_SRCS := $(wildcard Src/*.c) $(wildcard Src/*/*.c)
@@ -78,5 +79,28 @@ flash: $(TARGET)
 compdb:
 	mkdir -p build
 	bear --output build/compile_commands.json -- $(MAKE) -B BUILD=$(BUILD)
+
+# Host unit tests (Unity) for the pure-C modules. Host gcc + glibc libm, so
+# float results can differ from newlib's in the last bit or so.
+UNITY_DIR = third_party/unity
+TEST_DIR = build/test
+TEST_CFLAGS = -std=gnu11 -g -O0 $(APP_WARNINGS) -IInc -isystem $(UNITY_DIR)/src
+TESTS = $(TEST_DIR)/test_tilt $(TEST_DIR)/test_fmt
+
+$(TEST_DIR)/test_tilt: test/test_tilt.c Src/proc/tilt.c
+$(TEST_DIR)/test_fmt: test/test_fmt.c Src/util/fmt.c
+
+$(TESTS): $(TEST_DIR)/unity.o makefile
+	mkdir -p $(@D)
+	gcc $(TEST_CFLAGS) $(filter %.c %.o, $^) -lm -o $@
+
+# Upstream code, so no strict warnings.
+$(TEST_DIR)/unity.o: $(UNITY_DIR)/src/unity.c makefile
+	mkdir -p $(@D)
+	gcc -c -std=gnu11 -g -O0 $< -o $@
+
+.PHONY: test
+test: $(TESTS)
+	@set -e; for t in $(TESTS); do $$t; done
 
 -include $(DEPS)

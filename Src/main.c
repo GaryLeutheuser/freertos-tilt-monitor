@@ -50,17 +50,20 @@
 #include "drivers/lis3dsh.h"
 #include "hal/spi.h"
 #include "hal/uart.h"
+#include "proc/tilt.h"
 #include "stm32f4xx.h"
 
 TaskHandle_t xBlinkyTaskHandle;
-TaskHandle_t xUartTaskHandle;
 TaskHandle_t xSamplingTaskHandle;
-TaskHandle_t xConsumerTaskHandle;
+TaskHandle_t xProcessingTaskHandle;
+TaskHandle_t xDisplayTaskHandle;
 #ifdef DEBUG
 TaskHandle_t xStatsTaskHandle;
 #endif
 
 #define MAX_SYSCALL_PRIORITY_UNSHIFTED 5
+
+#define TILT_WINDOW 10u
 
 // Sample plus the tick it was taken on.
 typedef struct {
@@ -68,11 +71,23 @@ typedef struct {
   lis3dsh_sample_t accel;
 } timed_sample_t;
 
-#define SAMPLE_QUEUE_LENGTH 256
+// Tilt struct, so we can attach
+// a tick for stale check.
+typedef struct {
+  TickType_t tick;
+  float val;
+} tilt_t;
+
+#define SAMPLE_QUEUE_LENGTH 8
 #define SAMPLE_QUEUE_ITEM_SIZE sizeof(timed_sample_t)
 QueueHandle_t xSampleQueue;
 uint8_t ucSampleQueueStorage[SAMPLE_QUEUE_LENGTH * SAMPLE_QUEUE_ITEM_SIZE];
 StaticQueue_t xStaticQueue_Sample;
+
+#define TILT_MAILBOX_ITEM_SIZE sizeof(tilt_t)
+QueueHandle_t xTiltMailbox;
+uint8_t ucTiltQueueStorage[1 * TILT_MAILBOX_ITEM_SIZE];
+StaticQueue_t xStaticQueue_Tilt;
 
 // An accelerometer sample is ready - notify the sampling task.
 void EXTI0_IRQHandler(void) {
@@ -87,9 +102,9 @@ void EXTI0_IRQHandler(void) {
 /*-----------------------------------------------------------*/
 
 static void blinkyTask(void *parameters) __attribute__((noreturn));
-static void uartTask(void *parameters) __attribute__((noreturn));
 static void samplingTask(void *parameters) __attribute__((noreturn));
-static void consumerTask(void *parameters) __attribute__((noreturn));
+static void processingTask(void *parameters) __attribute__((noreturn));
+static void displayTask(void *parameters) __attribute__((noreturn));
 #ifdef DEBUG
 static void statsTask(void *parameters) __attribute__((noreturn));
 #endif
@@ -146,27 +161,70 @@ static void samplingTask(void *parameters) {
   }
 }
 
-static void consumerTask(void *parameters) {
+// Sums TILT_WINDOW samples, then overwrites the tilt into the mailbox.
+static void processingTask(void *parameters) {
   (void)parameters;
 
+  uint8_t count = 0;
+  int32_t y = 0;
+  int32_t z = 0;
   for (;;) {
     timed_sample_t sample;
     BaseType_t status = xQueueReceive(xSampleQueue, &sample, pdMS_TO_TICKS(20));
     if (status == errQUEUE_EMPTY) {
-      uart_puts("WARN: No data in sample queue for 20 ms!\r\n");
+      uart_puts("WARN: No samples for 20 ms!\r\n");
       continue;
     }
 
-    // ms since scheduler start (int32_t wraps after ~24 days, fine for now)
-    uart_puts("T: ");
-    uart_put_dec((int32_t)(sample.tick * portTICK_PERIOD_MS));
-    uart_puts(" ms | X: ");
-    uart_put_dec((int32_t)sample.accel.x * LIS3DSH_UG_PER_COUNT / 1000);
-    uart_puts(" mg | Y: ");
-    uart_put_dec((int32_t)sample.accel.y * LIS3DSH_UG_PER_COUNT / 1000);
-    uart_puts(" | Z: ");
-    uart_put_dec((int32_t)sample.accel.z * LIS3DSH_UG_PER_COUNT / 1000);
-    uart_puts("\r\n");
+    // Processing then send to latest-value mailbox to display
+    ++count;
+    y += sample.accel.y;
+    z += sample.accel.z;
+
+    // Defensive; if we somehow get more than 10
+    // averaged we'll still send it along and restart.
+    if (count >= TILT_WINDOW) {
+      tilt_t tilt;
+      // Calculate tilt.
+      tilt.val = tilt_deg(y, z);
+      tilt.tick = sample.tick;
+
+      // Write tilt into mailbox.
+      xQueueOverwrite(xTiltMailbox, &tilt);
+
+      count = 0;
+      y = 0;
+      z = 0;
+    }
+  }
+}
+
+static void displayTask(void *parameters) {
+  (void)parameters;
+
+  TickType_t xLastWakeTime = xTaskGetTickCount();
+
+  for (;;) {
+    // Read the latest tilt value and leave it in place so we always have a
+    // value to read and use for display, even if updates are missing their
+    // deadlines.
+    tilt_t tilt;
+    BaseType_t status = xQueuePeek(xTiltMailbox, &tilt, pdMS_TO_TICKS(100));
+    if (status == errQUEUE_EMPTY) {
+      uart_puts("WARN: No tilt yet!\r\n");
+      continue;
+    }
+
+    if (xTaskGetTickCount() - tilt.tick > pdMS_TO_TICKS(1000)) {
+      uart_puts("ERROR: Tilt data is more than a second old!.\r\n");
+      continue;
+    }
+
+    uart_puts("Tilt: ");
+    uart_put_fixed(tilt.val, 1);
+    uart_puts(" deg\r\n");
+
+    xTaskDelayUntil(&xLastWakeTime, pdMS_TO_TICKS(100));
   }
 }
 
@@ -226,24 +284,9 @@ static void blinkyTask(void *parameters) {
   for (;;) {
     board_led_set(state);
     state = !state;
-    // Doesn't matter if we were delayed for this demo app, don't use result.
+    // Doesn't matter if we were delayed for the heartbeat, don't use result.
     (void)xTaskDelayUntil(&xLastWakeTime,
                           pdMS_TO_TICKS(100)); /* delay 100 ticks */
-  }
-}
-
-static void uartTask(void *parameters) {
-  (void)parameters;
-
-  TickType_t xLastWakeTime = xTaskGetTickCount();
-
-  uint32_t sequence = 0UL;
-  for (;;) {
-    uart_puts("Hello, world! | ");
-    uart_put_hex32(sequence++);
-    uart_puts("\r\n");
-    // Doesn't matter if we were delayed for this demo app, don't use result.
-    xTaskDelayUntil(&xLastWakeTime, pdMS_TO_TICKS(1000));
   }
 }
 
@@ -259,29 +302,33 @@ int main(void) {
   xSampleQueue = xQueueCreateStatic(SAMPLE_QUEUE_LENGTH, SAMPLE_QUEUE_ITEM_SIZE,
                                     ucSampleQueueStorage, &xStaticQueue_Sample);
 
+  xTiltMailbox = xQueueCreateStatic(1, TILT_MAILBOX_ITEM_SIZE,
+                                    ucTiltQueueStorage, &xStaticQueue_Tilt);
+
   static StaticTask_t blinkTaskTCB;
   static StackType_t blinkyTaskStack[configMINIMAL_STACK_SIZE];
   xBlinkyTaskHandle =
       xTaskCreateStatic(&blinkyTask, "blinky", configMINIMAL_STACK_SIZE, NULL,
-                        1, &(blinkyTaskStack[0]), &(blinkTaskTCB));
-
-  static StaticTask_t uartTaskTCB;
-  static StackType_t uartTaskStack[configMINIMAL_STACK_SIZE];
-  xUartTaskHandle =
-      xTaskCreateStatic(&uartTask, "uart", configMINIMAL_STACK_SIZE, NULL, 2,
-                        &(uartTaskStack[0]), &(uartTaskTCB));
+                        2, &(blinkyTaskStack[0]), &(blinkTaskTCB));
 
   static StaticTask_t samplingTaskTCB;
   static StackType_t samplingTaskStack[configMINIMAL_STACK_SIZE];
   xSamplingTaskHandle =
       xTaskCreateStatic(&samplingTask, "sampling", configMINIMAL_STACK_SIZE,
-                        NULL, 4, &(samplingTaskStack[0]), &(samplingTaskTCB));
+                        NULL, 6, &(samplingTaskStack[0]), &(samplingTaskTCB));
 
-  static StaticTask_t consumerTaskTCB;
-  static StackType_t consumerTaskStack[configMINIMAL_STACK_SIZE];
-  xConsumerTaskHandle =
-      xTaskCreateStatic(&consumerTask, "consumer", configMINIMAL_STACK_SIZE,
-                        NULL, 3, &(consumerTaskStack[0]), &(consumerTaskTCB));
+  // TODO: priority.
+  static StaticTask_t processingTaskTCB;
+  static StackType_t processingTaskStack[configMINIMAL_STACK_SIZE];
+  xProcessingTaskHandle = xTaskCreateStatic(
+      &processingTask, "processing", configMINIMAL_STACK_SIZE, NULL, 5,
+      &(processingTaskStack[0]), &(processingTaskTCB));
+
+  static StaticTask_t displayTaskTCB;
+  static StackType_t displayTaskStack[configMINIMAL_STACK_SIZE];
+  xDisplayTaskHandle =
+      xTaskCreateStatic(&displayTask, "display", configMINIMAL_STACK_SIZE, NULL,
+                        4, &(displayTaskStack[0]), &(displayTaskTCB));
 
 #ifdef DEBUG
   static StaticTask_t statsTaskTCB;
