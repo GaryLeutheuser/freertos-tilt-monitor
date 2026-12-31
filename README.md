@@ -27,7 +27,9 @@ Two-axis tilt, roll and pitch, from another capture: 10-sample average at 10 Hz,
 
 ![Roll and pitch capture](images/day4_roll_pitch.svg)
 
-The LEDs as a bubble level: each LED brightens with tilt in its direction, full at 15 deg, and all four on means the tilt data is stale. [Demo video (MP4, 11 s)](images/day4_led_level.mp4)
+The LEDs as a bubble level: each LED brightens with tilt in its direction, full at 15 deg, and all four on means the tilt data is stale.
+
+[Demo video (MP4, 11 s)](https://github.com/user-attachments/assets/d65f5bc2-5d77-4d0c-ae7c-bcd716e0a0fd)
 
 ## Hardware
 
