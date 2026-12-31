@@ -7,11 +7,13 @@ A small tilt and vibration monitor on FreeRTOS, using only the parts on an STM32
 - [x] SPI + LIS3DSH driver
 - [x] Data-ready EXTI --> task notification --> queue --> UART
 - [x] Processing: single-axis tilt
-- [ ] Processing: RMS vibration (needs higher ODR, see lis3dsh TODO)
-- [ ] LED output
+- [x] 2-axis tilt (roll + pitch) and LED bubble level (PWM for brightness)
 - [ ] UART command line with run-time stats and stack high-water marks
 - [ ] UART mutex and priority-inversion demo
 - [ ] Watchdog task
+
+Later:
+- [ ] RMS vibration (needs higher ODR, see lis3dsh TODO)
 
 Some plotted accelerometer data at 100 Hz from the UART:
 
@@ -20,6 +22,12 @@ Some plotted accelerometer data at 100 Hz from the UART:
 Single-axis tilt (roll about X), from a separate capture: 10-sample average printed at 10 Hz, as the board is rolled to about -90 and +90 deg and set back down flat:
 
 ![Tilt capture](images/day3_tilt.svg)
+
+Two-axis tilt, roll and pitch, from another capture: 10-sample average at 10 Hz, as the board is leaned around in a figure-eight within about +-45 deg:
+
+![Roll and pitch capture](images/day4_roll_pitch.svg)
+
+The LEDs as a bubble level: each LED brightens with tilt in its direction, full at 15 deg, and all four on means the tilt data is stale. [Demo video (MP4, 11 s)](images/day4_led_level.mp4)
 
 ## Hardware
 

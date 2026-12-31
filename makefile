@@ -28,6 +28,9 @@ endif
 
 # App sources: strict warnings. Third-party headers via -isystem so they
 # don't trip them.
+# Nothing reads errno, so sqrtf() can be one VSQRT (C11 7.12.1).
+APP_MATH = -fno-math-errno
+
 APP_WARNINGS = -Wall -Wextra -Wpedantic -Werror -Wconversion -Wshadow \
                -Wimplicit-fallthrough -Wundef -Wdouble-promotion -Wno-unused-parameter
 CMSIS_INCLUDES = -isystem third_party/cmsis/core -isystem third_party/cmsis/device
@@ -39,8 +42,8 @@ KERNEL_INCLUDES = -I$(FREERTOS_DIR)/include -I$(FREERTOS_PORT_DIR) -IInc $(CMSIS
 
 LINK_FLAGS = -nostdlib -T stm32f407.ld \
              -Wl,--gc-sections,--orphan-handling=warn,-Map=$(BUILD_DIR)/FreertosAccel.map,--print-memory-usage
-# -nostdlib, so add back newlib-nano (memset/memcpy for the kernel), libm
-# (atan2f) and libgcc. libm before libc since it uses errno.
+# -nostdlib, so add back libm (atan2f), newlib-nano and libgcc. libm first,
+# it needs libc.
 LINK_LIBS = -lm -lc_nano -lgcc
 
 # Sources
@@ -56,7 +59,7 @@ OBJS := $(APP_OBJS) $(KERNEL_OBJS)
 DEPS := $(OBJS:.o=.d)
 
 # Per-group flags (target-specific variables)
-$(APP_OBJS): CFLAGS = $(COMMON_FLAGS) $(APP_WARNINGS) $(APP_INCLUDES)
+$(APP_OBJS): CFLAGS = $(COMMON_FLAGS) $(APP_MATH) $(APP_WARNINGS) $(APP_INCLUDES)
 $(KERNEL_OBJS): CFLAGS = $(COMMON_FLAGS) $(KERNEL_INCLUDES)
 
 $(TARGET): $(OBJS) stm32f407.ld makefile
@@ -80,15 +83,16 @@ compdb:
 	mkdir -p build
 	bear --output build/compile_commands.json -- $(MAKE) -B BUILD=$(BUILD)
 
-# Host unit tests (Unity) for the pure-C modules. Host gcc + glibc libm, so
-# float results can differ from newlib's in the last bit or so.
+# Host unit tests (Unity) for the pure-C modules. glibc libm, so floats can
+# differ from newlib in the last bit.
 UNITY_DIR = third_party/unity
 TEST_DIR = build/test
-TEST_CFLAGS = -std=gnu11 -g -O0 $(APP_WARNINGS) -IInc -isystem $(UNITY_DIR)/src
-TESTS = $(TEST_DIR)/test_tilt $(TEST_DIR)/test_fmt
+TEST_CFLAGS = -std=gnu11 -g -O0 $(APP_MATH) $(APP_WARNINGS) -IInc -isystem $(UNITY_DIR)/src
+TESTS = $(TEST_DIR)/test_tilt $(TEST_DIR)/test_fmt $(TEST_DIR)/test_level
 
-$(TEST_DIR)/test_tilt: test/test_tilt.c Src/proc/tilt.c
+$(TEST_DIR)/test_tilt: test/test_tilt.c Src/calc/tilt.c
 $(TEST_DIR)/test_fmt: test/test_fmt.c Src/util/fmt.c
+$(TEST_DIR)/test_level: test/test_level.c Src/calc/level.c
 
 $(TESTS): $(TEST_DIR)/unity.o makefile
 	mkdir -p $(@D)
