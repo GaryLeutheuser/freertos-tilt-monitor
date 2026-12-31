@@ -31,6 +31,17 @@ The LEDs as a bubble level: each LED brightens with tilt in its direction, full 
 
 [Demo video (MP4, 11 s)](https://github.com/user-attachments/assets/d65f5bc2-5d77-4d0c-ae7c-bcd716e0a0fd)
 
+Current statistics:
+```
+== task stats ==
+stats: 0.4% cpu | stack free: 41 words
+IDLE: 92.8% cpu | stack free: 104 words
+sampling: 3.0% cpu | stack free: 66 words
+processing: 1.4% cpu | stack free: 48 words
+ledOutput: 0.1% cpu | stack free: 40 words
+serialOutput: 2.0% cpu | stack free: 42 words
+```
+
 ## Hardware
 
 Just the DISC1 (MB997 rev E, so a LIS3DSH) and an FTDI dongle on USART2: PA2 TX, PA3 RX, 115200 8N1.
